@@ -1,0 +1,6 @@
+{
+  "name": "RF Lab - Presentations, Decks & RF Simulation Studio",
+  "description": "High-performance browser-based RF engineering toolkit, interactive slide decks, live phased array wave simulator, link budget calculator, antenna designer, and one-click PPTX & HTML downloads.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
