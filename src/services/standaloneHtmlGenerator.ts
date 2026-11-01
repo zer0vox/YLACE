@@ -1,7 +1,9 @@
 import { DECKS } from '../data/decksData';
 
 export function generateStandaloneHtml(): string {
-  const serializedDecks = JSON.stringify(DECKS);
+  // Escape "<" so no slide string (e.g. "</script>" or "<!--") can break out of
+  // the inline <script> block. "<" parses back to "<" via JSON.parse.
+  const serializedDecks = JSON.stringify(DECKS).replace(/</g, '\\u003c');
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -100,6 +102,18 @@ export function generateStandaloneHtml(): string {
     }
     button.btn-ctrl:hover {
       background: #334155;
+    }
+    /* Accessibility: visible keyboard focus + 44px touch targets. */
+    .deck-tab, button.btn-ctrl { min-height: 44px; }
+    .deck-tab:focus-visible, button.btn-ctrl:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
     }
 
     /* Main Presentation Viewport */
@@ -524,6 +538,7 @@ export function generateStandaloneHtml(): string {
     function startPhasedArraySimulation() {
       const cvs = document.getElementById('widgetCanvas');
       if (!cvs) return;
+      const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const ctx = cvs.getContext('2d');
       const W = cvs.width, H = cvs.height;
       const imgData = ctx.createImageData(W, H);
@@ -575,7 +590,8 @@ export function generateStandaloneHtml(): string {
           ctx.fill();
         });
 
-        animId = requestAnimationFrame(render);
+        // Honor reduced-motion: draw a single static frame instead of animating.
+        if (!reduceMotion) animId = requestAnimationFrame(render);
       }
       render();
     }

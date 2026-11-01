@@ -14,7 +14,7 @@ export async function generatePptxDeck(deck: DeckData): Promise<Blob> {
   const CARD_BG = '1E293B';  // Slate 800
   const TEXT_PRIMARY = 'F8FAFC'; // Slate 50
   const TEXT_SECONDARY = '94A3B8'; // Slate 400
-  const ACCENT = deck.themeColor.replace('#', '');
+  const ACCENT = (deck.themeColor || '#38bdf8').replace('#', '');
   const ACCENT_LIGHT = '38BDF8'; // Sky 400
 
   deck.slides.forEach((slideData: SlideData) => {
@@ -210,6 +210,9 @@ export async function generatePptxDeck(deck: DeckData): Promise<Blob> {
           valign: 'top'
         });
       });
+
+      // Advance below the rendered card rows so later sections never overlap.
+      contentStartY += Math.ceil(cardCount / cols) * (cardH + 0.25);
     }
 
     // 4. Render Table if present
@@ -239,6 +242,9 @@ export async function generatePptxDeck(deck: DeckData): Promise<Blob> {
         rowH: 0.35,
         border: { type: 'solid', color: '334155', pt: 1 }
       });
+
+      // Advance below the table (header + rows) so bullets never overlap it.
+      contentStartY += (slideData.table.rows.length + 1) * 0.35 + 0.3;
     }
 
     // 5. Render Bullet Points if present
@@ -292,13 +298,7 @@ export async function generatePptxDeck(deck: DeckData): Promise<Blob> {
   return blob;
 }
 
-export function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+// `downloadBlob` now lives in ./download (dependency-free) so importing it does
+// not drag pptxgenjs into a consumer's bundle. Re-exported here for callers that
+// already pull in this module's PPTX generator.
+export { downloadBlob } from './download';

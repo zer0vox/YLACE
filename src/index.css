@@ -1,1 +1,161 @@
 @import "tailwindcss";
+
+/* =============================================================================
+   RF Lab — Design System
+   Semantic design tokens (Tailwind v4 @theme). The app historically used ad-hoc
+   slate/sky utility classes; these tokens give the palette one source of truth,
+   generate `bg-*` / `text-* `/ `border-*` utilities, and keep RF Lab's
+   "100% client-side · no external data egress" promise (zero network fonts).
+   ========================================================================== */
+@theme {
+  /* ---- Typography: premium zero-egress system stacks tuned for data/engineering UI */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono",
+    "Roboto Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* ---- Neutral surfaces (dark-first) */
+  --color-base: #020617;        /* page background & deep wells  (was slate-950) */
+  --color-surface: #0f172a;     /* cards / panels                (was slate-900) */
+  --color-surface-2: #1e293b;   /* controls, elevated fills      (was slate-800) */
+  --color-surface-3: #334155;   /* hover fills, elevated-2        (was slate-700) */
+
+  /* ---- Borders */
+  --color-line: #1e293b;        /* default hairline border       (was slate-800) */
+  --color-line-strong: #334155; /* emphasized border             (was slate-700) */
+
+  /* ---- Text */
+  --color-fg: #f1f5f9;          /* primary text                  (was slate-100) */
+  --color-fg-strong: #ffffff;   /* headings / max contrast */
+  --color-fg-muted: #cbd5e1;    /* secondary text                (was slate-300) */
+  --color-fg-subtle: #94a3b8;   /* tertiary / captions           (was slate-400) */
+  --color-fg-faint: #64748b;    /* faint meta / disabled         (was slate-500) */
+
+  /* ---- Primary (signal blue) */
+  --color-primary: #0ea5e9;         /* solid actions             (was sky-500)  */
+  --color-primary-strong: #0284c7;  /* pressed / darker          (was sky-600)  */
+  --color-primary-soft: #38bdf8;    /* icons, accents, rings     (was sky-400)  */
+  --color-primary-fg: #ffffff;
+
+  /* ---- Accent (amber) — reserved for the hero CTA & key data highlights */
+  --color-accent: #f59e0b;          /* amber-500 */
+  --color-accent-strong: #d97706;   /* amber-600 */
+  --color-accent-soft: #fbbf24;     /* amber-400 */
+  --color-accent-fg: #1c1206;
+
+  /* ---- Status */
+  --color-success: #10b981;         /* emerald-500 */
+  --color-success-soft: #34d399;    /* emerald-400 */
+  --color-warning: #f59e0b;         /* amber-500 */
+  --color-warning-soft: #fbbf24;    /* amber-400 */
+  --color-danger: #f43f5e;          /* rose-500 */
+  --color-danger-soft: #fb7185;     /* rose-400 */
+
+  /* ---- Focus ring */
+  --color-ring: #38bdf8;            /* primary-soft */
+}
+
+/* =============================================================================
+   Base layer — applied app-wide. Pure improvements, no visual regressions:
+   proper typography, keyboard focus, reduced-motion, refined scrollbars.
+   ========================================================================== */
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-base);
+    color: var(--color-fg);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "cv11", "ss01";
+  }
+
+  /* Tabular, aligned digits everywhere numbers are shown in mono — critical for
+     a data/metrics dashboard so readouts don't jiggle as values change. */
+  .font-mono {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "zero" 1, "tnum" 1;
+  }
+
+  /* Accessibility: a single, consistent, visible keyboard-focus indicator.
+     :focus-visible keeps it keyboard-only (no ring on mouse clicks). */
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  /* Honor the OS "reduce motion" setting globally. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+
+  /* Refined, unobtrusive scrollbars that fit the dark surface palette. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-surface-3) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--color-surface-3);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: var(--color-fg-faint);
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--color-primary) 32%, transparent);
+    color: var(--color-fg-strong);
+  }
+
+  /* Consistent cross-browser range slider accent. */
+  input[type="range"] {
+    accent-color: var(--color-primary-soft);
+  }
+}
+
+/* =============================================================================
+   Utilities — lightweight motion primitives (self-contained; no plugin needed).
+   Replaces the previous `animate-in fade-in` classes that relied on an
+   uninstalled plugin and silently no-op'd.
+   ========================================================================== */
+@layer utilities {
+  @keyframes rf-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes rf-slide-up {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .animate-fade-in {
+    animation: rf-fade-in 0.25s ease-out both;
+  }
+  .animate-slide-up {
+    animation: rf-slide-up 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}

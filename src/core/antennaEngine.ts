@@ -70,7 +70,7 @@ export function designYagiUda(freqMhz: number, elementCount: number = 4): YagiDe
     boom += spacing;
     directors.push({
       directorNumber: i + 1,
-      lengthM: Number(((0.440 - i * 0.008) * lambda).toFixed(4)),
+      lengthM: Number((Math.max(0.40, 0.440 - i * 0.008) * lambda).toFixed(4)),
       spacingM: Number(spacing.toFixed(4))
     });
   }

@@ -383,7 +383,7 @@ export const DECKS: DeckData[] = [
             badge: 'PASS (Unobstructed)',
             items: [
               'Maximum Radio Horizon: 41.5 km (Path is 14.2 km).',
-              'Earth Bulge at Midpoint: 3.9 m (k = 4/3 atmosphere).',
+              'Earth Bulge at Midpoint: 3.0 m (k = 4/3 atmosphere).',
               'Path clears terrain and curvature with substantial headroom.'
             ]
           },
@@ -393,7 +393,7 @@ export const DECKS: DeckData[] = [
             items: [
               '1st Fresnel Zone Radius: 13.5 m at midpoint.',
               '60% Fresnel Boundary: 8.1 m required clearance.',
-              'Actual Midpoint Clearance: 15.4 m above obstacles.'
+              'Actual Midpoint Clearance: 38.5 m above obstacles.'
             ]
           }
         ],
@@ -411,7 +411,7 @@ export const DECKS: DeckData[] = [
             ['Ground Elevation', '142 m AMSL', '158 m AMSL', '135 m AMSL'],
             ['Tower / Mast Height', '35.0 m AGL', '18.0 m AGL', 'N/A'],
             ['Antenna Radiation Height', '177.0 m AMSL', '176.0 m AMSL', '176.5 m (LOS ray)'],
-            ['Earth Curvature Bulge', '0.0 m', '0.0 m', '+3.9 m'],
+            ['Earth Curvature Bulge', '0.0 m', '0.0 m', '+3.0 m'],
             ['Radio Horizon Range', '24.3 km', '17.2 km', 'Sum = 41.5 km']
           ]
         },
@@ -441,10 +441,10 @@ export const DECKS: DeckData[] = [
             title: 'Terrain & Bulge Audit',
             badge: 'Verified',
             items: [
-              'Earth bulge height h = (d₁ × d₂) / (12.74 × k) = 3.9 meters.',
-              'Combined obstacle + bulge height = 138.9 m AMSL.',
+              'Earth bulge height h = (d₁ × d₂) / (12.74 × k) = 3.0 meters.',
+              'Combined obstacle + bulge height = 138.0 m AMSL.',
               'LOS Ray height at midpoint = 176.5 m AMSL.',
-              'Net clearance = 37.6 m (Significantly exceeds 8.1 m requirement).'
+              'Net clearance = 38.5 m (Significantly exceeds 8.1 m requirement).'
             ]
           }
         ],

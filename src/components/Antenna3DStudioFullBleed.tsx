@@ -1,38 +1,16 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useRef, useEffect, useState, useMemo } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import {
-  Compass,
-  RotateCw,
-  Eye,
-  Radio,
-  Sliders,
-  Maximize2,
-  Minimize2,
-  ChevronDown,
-  ChevronUp,
-  Sparkles,
-  Layers,
-  Info,
-  Ruler
-} from 'lucide-react';
-import {
-  designYagiUda,
-  designRhombic,
-  designVee,
-  designLPDA,
-  YagiDesign,
-  RhombicDesign,
-  VeeDesign,
-  LPDADesign
-} from '../core/antennaEngine';
+import { Compass, RotateCw, Radio, ChevronDown, ChevronUp } from 'lucide-react';
+import { designYagiUda, designRhombic, designVee, designLPDA } from '../core/antennaEngine';
 
-// Scratch math objects allocated once to avoid garbage collection in 60fps loop
-const _vec3 = new THREE.Vector3();
-const _vec3b = new THREE.Vector3();
+// Scratch math object allocated once to avoid garbage collection in the 60fps loop.
 const _targetPos = new THREE.Vector3();
-const _targetTarget = new THREE.Vector3();
+
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' &&
+  window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 // Procedural Contact Shadow Texture
 function generateContactShadowTexture(): THREE.CanvasTexture {
@@ -91,6 +69,23 @@ function generateBrushedMetalTexture(): THREE.CanvasTexture {
 export type AntennaType = 'yagi' | 'rhombic' | 'vee' | 'lpda' | 'dish';
 export type MaterialFinish = 'aerospace-aluminum' | 'gold-plated' | 'anodized-titanium' | 'tactical-dark';
 
+// Default preset per antenna type (a type pill selects that type + its default sizing).
+const TYPE_PRESET: Record<AntennaType, string> = {
+  yagi: 'WiFi 2.4GHz (5-El)',
+  rhombic: '14MHz Rhombic DX',
+  vee: '28MHz Vee 10m',
+  lpda: 'VHF/UHF Log-Periodic',
+  dish: '5.8GHz Parabolic Dish',
+};
+const TYPE_PRESET_ALL = [
+  'WiFi 2.4GHz (5-El)',
+  'UHF 433MHz (3-El)',
+  '14MHz Rhombic DX',
+  '28MHz Vee 10m',
+  'VHF/UHF Log-Periodic',
+  '5.8GHz Parabolic Dish',
+];
+
 export const Antenna3DStudioFullBleed: React.FC = () => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
@@ -114,11 +109,11 @@ export const Antenna3DStudioFullBleed: React.FC = () => {
   const [lpdaMin, setLpdaMin] = useState<number>(100);
   const [lpdaMax, setLpdaMax] = useState<number>(500);
 
-  // Sizing engines
-  const yagi = designYagiUda(freqMhz, yagiElements);
-  const rhombic = designRhombic(freqMhz > 100 ? 14.0 : freqMhz, rhombicElev);
-  const vee = designVee(freqMhz > 100 ? 28.0 : freqMhz, veeLegLambda);
-  const lpda = designLPDA(lpdaMin, lpdaMax);
+  // Sizing engines (memoized so hover/selection re-renders don't re-run RF math)
+  const yagi = useMemo(() => designYagiUda(freqMhz, yagiElements), [freqMhz, yagiElements]);
+  const rhombic = useMemo(() => designRhombic(freqMhz > 100 ? 14.0 : freqMhz, rhombicElev), [freqMhz, rhombicElev]);
+  const vee = useMemo(() => designVee(freqMhz > 100 ? 28.0 : freqMhz, veeLegLambda), [freqMhz, veeLegLambda]);
+  const lpda = useMemo(() => designLPDA(lpdaMin, lpdaMax), [lpdaMin, lpdaMax]);
 
   // References for Three.js instance
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -129,8 +124,15 @@ export const Antenna3DStudioFullBleed: React.FC = () => {
   const lobeMeshRef = useRef<THREE.Mesh | null>(null);
   const animFrameRef = useRef<number | null>(null);
 
+  // Live mirrors of state read inside the long-lived rAF loop (avoids stale closures).
+  const explodedFactorRef = useRef(0);
+  const autoRotateRef = useRef(false);
+  const reducedMotionRef = useRef(prefersReducedMotion());
+
   // Procedural Materials cache
   const materialsRef = useRef<{ [key: string]: THREE.Material }>({});
+  // Finish-independent bump map, generated once and reused across finishes.
+  const bumpTextureRef = useRef<THREE.Texture | null>(null);
 
   // Exploded components list to smoothly damp in animation loop
   const explodedPartsRef = useRef<Array<{ mesh: THREE.Object3D; basePos: THREE.Vector3; explodeDir: THREE.Vector3 }>>([]);
@@ -151,7 +153,12 @@ export const Antenna3DStudioFullBleed: React.FC = () => {
 
   // Build Procedural Materials according to finish
   const updateMaterials = (finish: MaterialFinish) => {
-    const bumpMap = generateBrushedMetalTexture();
+    // Generate the brushed-metal bump map once (it does not depend on the finish).
+    if (!bumpTextureRef.current) bumpTextureRef.current = generateBrushedMetalTexture();
+    const bumpMap = bumpTextureRef.current;
+
+    // Dispose the previous material set so finish switches don't orphan GPU memory.
+    for (const mat of Object.values(materialsRef.current)) mat.dispose();
 
     let mainColor = 0xd4d4d8; // Aerospace Aluminum
     let metalness = 0.92;
@@ -231,10 +238,20 @@ export const Antenna3DStudioFullBleed: React.FC = () => {
     if (antennaGroupRef.current) {
       scene.remove(antennaGroupRef.current);
       antennaGroupRef.current.traverse((child) => {
-        if ((child as THREE.Mesh).isMesh) {
-          (child as THREE.Mesh).geometry?.dispose();
+        const mesh = child as THREE.Mesh;
+        const line = child as THREE.Line;
+        if (mesh.isMesh) {
+          // Mesh materials are shared from materialsRef — dispose geometry only.
+          mesh.geometry?.dispose();
+        } else if (line.isLine) {
+          // Guy-wire Lines own their geometry and material — dispose both.
+          line.geometry?.dispose();
+          const m = line.material;
+          if (Array.isArray(m)) m.forEach((mm) => mm.dispose());
+          else m?.dispose();
         }
       });
+      lobeMeshRef.current = null;
     }
 
     const antennaGroup = new THREE.Group();
@@ -716,6 +733,8 @@ export const Antenna3DStudioFullBleed: React.FC = () => {
         details: 'Visualizes 3D beam directivity, 3dB beamwidth, and spatial energy concentration.',
         spec: 'Front-to-back ratio: ~24 dB | Azimuth HPBW: ~32°'
       };
+      // Never let the large transparent lobe intercept part-inspection rays.
+      lobeMesh.raycast = () => {};
       antennaGroup.add(lobeMesh);
       lobeMeshRef.current = lobeMesh;
     }
@@ -834,47 +853,50 @@ export const Antenna3DStudioFullBleed: React.FC = () => {
     const raycaster = new THREE.Raycaster();
     const mouse = new THREE.Vector2();
 
-    const handlePointerMove = (e: MouseEvent) => {
-      const rect = renderer.domElement.getBoundingClientRect();
-      mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-
-      raycaster.setFromCamera(mouse, camera);
-      if (antennaGroupRef.current) {
-        const hits = raycaster.intersectObjects(antennaGroupRef.current.children, true);
-        const hit = hits.find(h => h.object.userData?.name);
-        if (hit) {
-          setHoveredPart(hit.object.userData.name);
-          renderer.domElement.style.cursor = 'pointer';
-        } else {
-          setHoveredPart(null);
-          renderer.domElement.style.cursor = 'default';
-        }
-      }
-    };
-
-    const handlePointerClick = (e: MouseEvent) => {
-      const rect = renderer.domElement.getBoundingClientRect();
-      mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-
-      raycaster.setFromCamera(mouse, camera);
-      if (antennaGroupRef.current) {
-        const hits = raycaster.intersectObjects(antennaGroupRef.current.children, true);
-        const hit = hits.find(h => h.object.userData?.name);
-        if (hit) {
-          setSelectedPart({
-            name: hit.object.userData.name,
-            details: hit.object.userData.details || 'Parametric sub-assembly',
-            spec: hit.object.userData.spec || ''
-          });
-        }
-      }
-    };
-
     const dom = renderer.domElement;
-    dom.addEventListener('mousemove', handlePointerMove);
-    dom.addEventListener('click', handlePointerClick);
+    let lastHover: string | null = null;
+    let downX = 0;
+    let downY = 0;
+
+    type PartData = { name: string; details?: string; spec?: string };
+    const pick = (e: PointerEvent): PartData | null => {
+      const rect = dom.getBoundingClientRect();
+      mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(mouse, camera);
+      const group = antennaGroupRef.current;
+      if (!group) return null;
+      const hits = raycaster.intersectObjects(group.children, true);
+      return (hits.find((h) => h.object.userData?.name)?.object.userData as PartData) ?? null;
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const ud = pick(e);
+      const name = ud?.name ?? null;
+      dom.style.cursor = name ? 'pointer' : 'default';
+      if (name !== lastHover) {
+        lastHover = name;
+        setHoveredPart(name);
+      }
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      downX = e.clientX;
+      downY = e.clientY;
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      // Suppress the click that ends an orbit-drag (pointer moved more than a few px).
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
+      const ud = pick(e);
+      if (ud) {
+        setSelectedPart({ name: ud.name, details: ud.details || 'Parametric sub-assembly', spec: ud.spec || '' });
+      }
+    };
+
+    dom.addEventListener('pointermove', handlePointerMove);
+    dom.addEventListener('pointerdown', handlePointerDown);
+    dom.addEventListener('pointerup', handlePointerUp);
 
     // Resize
     const handleResize = () => {
@@ -905,23 +927,23 @@ export const Antenna3DStudioFullBleed: React.FC = () => {
         }
       }
 
-      // Auto rotation
-      if (autoRotate && antennaGroupRef.current) {
+      // Auto rotation (ref avoids the one-time-loop stale closure; off under reduced motion)
+      if (autoRotateRef.current && !reducedMotionRef.current && antennaGroupRef.current) {
         antennaGroupRef.current.rotateY(0.007);
       }
 
-      // Smooth exploded-view displacement
+      // Smooth exploded-view displacement (read from ref so the slider actually moves parts)
       if (explodedPartsRef.current.length > 0) {
-        const targetFactor = explodedFactor;
+        const targetFactor = explodedFactorRef.current;
         explodedPartsRef.current.forEach(({ mesh, basePos, explodeDir }) => {
           _targetPos.copy(basePos).addScaledVector(explodeDir, targetFactor * 2.2);
           mesh.position.lerp(_targetPos, 1 - Math.exp(-10 * dt));
         });
       }
 
-      // Lobe pulse animation
+      // Lobe pulse animation (static under reduced motion)
       if (lobeMeshRef.current) {
-        const pulse = 1.0 + Math.sin(now * 0.0025) * 0.035;
+        const pulse = reducedMotionRef.current ? 1.0 : 1.0 + Math.sin(now * 0.0025) * 0.035;
         lobeMeshRef.current.scale.set(1.3 * pulse, 1.3 * pulse, 1.3 * pulse);
       }
 
@@ -935,8 +957,32 @@ export const Antenna3DStudioFullBleed: React.FC = () => {
     return () => {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       window.removeEventListener('resize', handleResize);
-      dom.removeEventListener('mousemove', handlePointerMove);
-      dom.removeEventListener('click', handlePointerClick);
+      dom.removeEventListener('pointermove', handlePointerMove);
+      dom.removeEventListener('pointerdown', handlePointerDown);
+      dom.removeEventListener('pointerup', handlePointerUp);
+
+      // Dispose all GPU resources so repeated mount/unmount does not leak memory.
+      scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        const line = obj as THREE.Line;
+        if (mesh.isMesh) {
+          mesh.geometry?.dispose?.();
+        } else if (line.isLine) {
+          line.geometry?.dispose?.();
+          const lm = line.material as THREE.Material | THREE.Material[];
+          if (Array.isArray(lm)) lm.forEach((mm) => mm.dispose());
+          else lm?.dispose();
+        }
+      });
+      Object.values(materialsRef.current).forEach((m) => m.dispose());
+      materialsRef.current = {};
+      bumpTextureRef.current?.dispose();
+      bumpTextureRef.current = null;
+      (shadowMat.map as THREE.Texture | null)?.dispose();
+      shadowMat.dispose();
+      (scene.environment as THREE.Texture | null)?.dispose();
+      scene.environment = null;
+
       controls.dispose();
       renderer.dispose();
       if (container.contains(dom)) {
@@ -950,6 +996,17 @@ export const Antenna3DStudioFullBleed: React.FC = () => {
     updateMaterials(materialFinish);
     rebuild3DScene();
   }, [materialFinish]);
+
+  // Mirror animation-driving state into refs that the persistent rAF loop reads.
+  useEffect(() => { explodedFactorRef.current = explodedFactor; }, [explodedFactor]);
+  useEffect(() => { autoRotateRef.current = autoRotate; }, [autoRotate]);
+  useEffect(() => {
+    const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    if (!mq) return;
+    const onChange = () => { reducedMotionRef.current = mq.matches; };
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
 
   // Rebuild 3D scene when parameters change
   useEffect(() => {
@@ -986,43 +1043,44 @@ export const Antenna3DStudioFullBleed: React.FC = () => {
   };
 
   return (
-    <div ref={containerRef} className="relative w-full h-[640px] sm:h-[720px] rounded-2xl overflow-hidden border border-slate-800 shadow-2xl bg-slate-950 flex flex-col select-none">
+    <div ref={containerRef} className="relative w-full h-[640px] sm:h-[720px] rounded-2xl overflow-hidden border border-line shadow-2xl bg-base flex flex-col select-none">
       {/* Three.js Canvas Mount */}
-      <div ref={canvasMountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
+      <div ref={canvasMountRef} className="w-full h-full cursor-grab active:cursor-grabbing" role="img" aria-label={`Interactive 3D model of a ${antennaType} antenna. Drag to orbit; click a part for specifications.`} />
 
       {/* Top Left: Minimal Spec Badge & Live Part Inspector */}
       <div className="absolute top-4 left-4 z-20 pointer-events-none flex flex-col gap-2 max-w-sm">
-        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-slate-900/95 border border-slate-800 text-white text-xs font-bold shadow-xl">
-          <Compass className="w-4 h-4 text-sky-400" />
+        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-surface/95 border border-line text-fg-strong text-xs font-bold shadow-xl">
+          <Compass className="w-4 h-4 text-primary-soft" aria-hidden="true" />
           <span>Three.js 3D Antenna Studio</span>
-          <span className="px-2 py-0.5 rounded-md bg-sky-950 border border-sky-400/30 text-sky-300 text-[10px] font-mono uppercase">
+          <span className="px-2 py-0.5 rounded-md bg-primary/10 border border-primary/30 text-primary-soft text-[10px] font-mono uppercase">
             {antennaType}
           </span>
         </div>
 
         {/* Hover Readout */}
         {hoveredPart && (
-          <div className="text-xs text-sky-300 font-semibold bg-slate-900/90 border border-sky-500/30 px-3 py-1.5 rounded-lg shadow-lg">
-            Component: <span className="text-white">{hoveredPart}</span>
+          <div className="text-xs text-primary-soft font-semibold bg-surface/90 border border-primary/30 px-3 py-1.5 rounded-lg shadow-lg" role="status" aria-live="polite">
+            Component: <span className="text-fg-strong">{hoveredPart}</span>
           </div>
         )}
 
         {/* Selected Part Spec Card */}
         {selectedPart && (
-          <div className="pointer-events-auto bg-slate-900/95 border border-sky-500/50 rounded-xl p-4 shadow-2xl space-y-1.5 animate-in fade-in">
+          <div className="pointer-events-auto bg-surface/95 border border-primary/50 rounded-xl p-4 shadow-2xl space-y-1.5 animate-fade-in">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-sky-400 uppercase tracking-wider">Engineering Specs</span>
+              <span className="text-[10px] font-bold text-primary-soft uppercase tracking-wider">Engineering Specs</span>
               <button
                 onClick={() => setSelectedPart(null)}
-                className="text-slate-400 hover:text-white text-xs cursor-pointer p-0.5"
+                aria-label="Close specifications"
+                className="text-fg-subtle hover:text-fg-strong text-sm cursor-pointer p-1 leading-none"
               >
                 ✕
               </button>
             </div>
-            <h4 className="text-sm font-bold text-white">{selectedPart.name}</h4>
-            <p className="text-xs text-slate-300 leading-relaxed">{selectedPart.details}</p>
+            <h4 className="text-sm font-bold text-fg-strong">{selectedPart.name}</h4>
+            <p className="text-xs text-fg-muted leading-relaxed">{selectedPart.details}</p>
             {selectedPart.spec && (
-              <div className="text-[11px] font-mono text-emerald-400 bg-slate-950 px-2 py-1 rounded border border-slate-800 mt-1">
+              <div className="text-[11px] font-mono text-success-soft bg-base px-2 py-1 rounded border border-line mt-1">
                 {selectedPart.spec}
               </div>
             )}
@@ -1031,44 +1089,36 @@ export const Antenna3DStudioFullBleed: React.FC = () => {
       </div>
 
       {/* Top Right: Camera Presets & Orbit Toolbar */}
-      <div className="absolute top-4 right-4 z-20 flex items-center gap-1.5 bg-slate-900/95 p-1.5 rounded-xl border border-slate-800 shadow-xl">
-        <button
-          onClick={() => transitionCameraTo(new THREE.Vector3(6, 3.8, 7), new THREE.Vector3(0, 0.4, 0))}
-          className="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
-        >
-          Perspective
-        </button>
-        <button
-          onClick={() => transitionCameraTo(new THREE.Vector3(0, 11, 0.01), new THREE.Vector3(0, 0, 0))}
-          className="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
-        >
-          Top Plan
-        </button>
-        <button
-          onClick={() => transitionCameraTo(new THREE.Vector3(0, 0.4, 10), new THREE.Vector3(0, 0.4, 0))}
-          className="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
-        >
-          Elevation
-        </button>
-        <button
-          onClick={() => transitionCameraTo(new THREE.Vector3(10, 0.4, 0), new THREE.Vector3(0, 0.4, 0))}
-          className="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
-        >
-          End-Fire
-        </button>
+      <div className="absolute top-4 right-4 z-20 flex flex-wrap items-center justify-end gap-1.5 bg-surface/95 p-1.5 rounded-xl border border-line shadow-xl max-w-[calc(100%-2rem)]">
+        {([
+          ['Perspective', [6, 3.8, 7], [0, 0.4, 0]],
+          ['Top Plan', [0, 11, 0.01], [0, 0, 0]],
+          ['Elevation', [0, 0.4, 10], [0, 0.4, 0]],
+          ['End-Fire', [10, 0.4, 0], [0, 0.4, 0]],
+        ] as const).map(([label, pos, tgt]) => (
+          <button
+            key={label}
+            onClick={() => transitionCameraTo(new THREE.Vector3(...pos), new THREE.Vector3(...tgt))}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-fg-muted hover:text-fg-strong hover:bg-surface-2 cursor-pointer transition-colors"
+          >
+            {label}
+          </button>
+        ))}
 
-        <div className="w-[1px] h-4 bg-slate-700 mx-1" />
+        <div className="w-px h-4 bg-line-strong mx-1" aria-hidden="true" />
 
         <button
           onClick={() => setAutoRotate(!autoRotate)}
-          className={`p-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
-            autoRotate
-              ? 'bg-sky-500/20 border-sky-400 text-sky-300'
-              : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
-          }`}
+          aria-label="Toggle auto-rotate"
+          aria-pressed={autoRotate}
           title="Auto-Rotate Antenna"
+          className={`p-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+            autoRotate
+              ? 'bg-primary/20 border-primary text-primary-soft'
+              : 'bg-surface-2 border-line-strong text-fg-subtle hover:text-fg-strong'
+          }`}
         >
-          <RotateCw className="w-3.5 h-3.5" />
+          <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
       </div>
 
@@ -1080,43 +1130,33 @@ export const Antenna3DStudioFullBleed: React.FC = () => {
         <div className="flex justify-center -mb-px">
           <button
             onClick={() => setIsDockCollapsed(!isDockCollapsed)}
-            className="px-4 py-1 rounded-t-xl bg-slate-900/95 border-t border-x border-slate-800 text-slate-400 hover:text-white text-xs font-semibold flex items-center gap-1.5 shadow-lg cursor-pointer"
+            aria-expanded={!isDockCollapsed}
+            className="px-4 py-1.5 rounded-t-xl bg-surface/95 border-t border-x border-line text-fg-subtle hover:text-fg-strong text-xs font-semibold flex items-center gap-1.5 shadow-lg cursor-pointer"
           >
             {isDockCollapsed ? (
-              <>
-                <ChevronUp className="w-3.5 h-3.5 text-sky-400" />
-                <span>Show Antenna Controls</span>
-              </>
+              <><ChevronUp className="w-3.5 h-3.5 text-primary-soft" aria-hidden="true" /><span>Show Antenna Controls</span></>
             ) : (
-              <>
-                <ChevronDown className="w-3.5 h-3.5 text-sky-400" />
-                <span>Hide Controls (Cinema Mode)</span>
-              </>
+              <><ChevronDown className="w-3.5 h-3.5 text-primary-soft" aria-hidden="true" /><span>Hide Controls (Cinema Mode)</span></>
             )}
           </button>
         </div>
 
         {/* Main Dock Container */}
-        <div className="bg-slate-900/95 border border-slate-800 rounded-2xl p-4 shadow-2xl space-y-3.5 backdrop-none">
+        <div className="bg-surface/95 border border-line rounded-2xl p-4 shadow-2xl space-y-3.5 backdrop-blur-sm">
           {/* Top Row: Antenna Type Tabs & Quick Presets */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
             {/* Antenna Type Pills */}
-            <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800 gap-1 overflow-x-auto">
+            <div className="flex bg-base p-1 rounded-xl border border-line gap-1 overflow-x-auto" role="tablist" aria-label="Antenna type">
               {(['yagi', 'rhombic', 'vee', 'lpda', 'dish'] as AntennaType[]).map((t) => (
                 <button
                   key={t}
-                  onClick={() => {
-                    setAntennaType(t);
-                    if (t === 'yagi') applyPreset('WiFi 2.4GHz (5-El)');
-                    else if (t === 'rhombic') applyPreset('14MHz Rhombic DX');
-                    else if (t === 'vee') applyPreset('28MHz Vee 10m');
-                    else if (t === 'lpda') applyPreset('VHF/UHF Log-Periodic');
-                    else if (t === 'dish') applyPreset('5.8GHz Parabolic Dish');
-                  }}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                  role="tab"
+                  aria-selected={antennaType === t}
+                  onClick={() => applyPreset(TYPE_PRESET[t])}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${
                     antennaType === t
-                      ? 'bg-sky-500 text-white shadow-md'
-                      : 'text-slate-400 hover:text-white'
+                      ? 'bg-primary text-primary-fg shadow-md'
+                      : 'text-fg-subtle hover:text-fg-strong'
                   }`}
                 >
                   {t === 'dish' ? 'Parabolic' : t}
@@ -1126,22 +1166,16 @@ export const Antenna3DStudioFullBleed: React.FC = () => {
 
             {/* Quick Presets */}
             <div className="flex items-center gap-1.5 overflow-x-auto text-xs">
-              <span className="text-slate-500 font-semibold">Preset:</span>
-              {[
-                'WiFi 2.4GHz (5-El)',
-                'UHF 433MHz (3-El)',
-                '14MHz Rhombic DX',
-                '28MHz Vee 10m',
-                'VHF/UHF Log-Periodic',
-                '5.8GHz Parabolic Dish'
-              ].map(p => (
+              <span className="text-fg-subtle font-semibold">Preset:</span>
+              {Object.values(TYPE_PRESET_ALL).map((p) => (
                 <button
                   key={p}
                   onClick={() => applyPreset(p)}
-                  className={`px-2.5 py-1 rounded-md text-xs whitespace-nowrap border cursor-pointer ${
+                  aria-pressed={activePreset === p}
+                  className={`px-2.5 py-1.5 rounded-md text-xs whitespace-nowrap border cursor-pointer transition-colors ${
                     activePreset === p
-                      ? 'bg-sky-500/20 border-sky-400 text-sky-300'
-                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                      ? 'bg-primary/20 border-primary text-primary-soft'
+                      : 'bg-base border-line text-fg-subtle hover:text-fg-strong'
                   }`}
                 >
                   {p}
@@ -1154,25 +1188,28 @@ export const Antenna3DStudioFullBleed: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-3 items-center text-xs">
             {/* Exploded View Slider */}
             <div>
-              <label className="text-slate-300 font-semibold flex justify-between mb-1">
+              <label htmlFor="fb-exploded" className="text-fg-muted font-semibold flex justify-between mb-1">
                 <span>Exploded View</span>
-                <span className="text-sky-400 font-mono">{(explodedFactor * 100).toFixed(0)}%</span>
+                <span className="text-primary-soft font-mono">{(explodedFactor * 100).toFixed(0)}%</span>
               </label>
               <input
+                id="fb-exploded"
                 type="range"
                 min={0}
                 max={1}
                 step={0.02}
                 value={explodedFactor}
+                aria-label="Exploded view amount"
+                aria-valuetext={`${(explodedFactor * 100).toFixed(0)} percent`}
                 onChange={(e) => setExplodedFactor(parseFloat(e.target.value))}
-                className="w-full accent-sky-400 cursor-pointer"
+                className="w-full cursor-pointer"
               />
             </div>
 
             {/* Material Finish Swatches */}
             <div>
-              <label className="text-slate-300 font-semibold block mb-1">PBR Surface Finish</label>
-              <div className="flex gap-1.5">
+              <span className="text-fg-muted font-semibold block mb-1">PBR Surface Finish</span>
+              <div className="flex gap-1.5" role="group" aria-label="PBR surface finish">
                 {[
                   { id: 'aerospace-aluminum', label: 'Aluminum', col: '#d4d4d8' },
                   { id: 'gold-plated', label: 'Gold', col: '#f59e0b' },
@@ -1182,13 +1219,14 @@ export const Antenna3DStudioFullBleed: React.FC = () => {
                   <button
                     key={fin.id}
                     onClick={() => setMaterialFinish(fin.id as MaterialFinish)}
-                    className={`px-2 py-1 rounded-md border text-[10px] font-semibold flex items-center gap-1 cursor-pointer ${
+                    aria-pressed={materialFinish === fin.id}
+                    className={`px-2 py-1.5 rounded-md border text-[10px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
                       materialFinish === fin.id
-                        ? 'border-sky-400 bg-sky-500/20 text-white'
-                        : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                        ? 'border-primary bg-primary/20 text-fg-strong'
+                        : 'border-line bg-base text-fg-subtle hover:text-fg-strong'
                     }`}
                   >
-                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: fin.col }} />
+                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: fin.col }} aria-hidden="true" />
                     <span>{fin.label}</span>
                   </button>
                 ))}
@@ -1199,28 +1237,29 @@ export const Antenna3DStudioFullBleed: React.FC = () => {
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setShowRadiationLobe(!showRadiationLobe)}
-                className={`w-full py-2 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                aria-pressed={showRadiationLobe}
+                className={`w-full py-2 px-3 min-h-11 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
                   showRadiationLobe
-                    ? 'bg-sky-500/20 border-sky-400 text-sky-300'
-                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                    ? 'bg-primary/20 border-primary text-primary-soft'
+                    : 'bg-base border-line text-fg-subtle hover:text-fg-strong'
                 }`}
               >
-                <Radio className="w-3.5 h-3.5 text-sky-400" />
+                <Radio className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>3D Radiation Lobe ({showRadiationLobe ? 'ON' : 'OFF'})</span>
               </button>
             </div>
 
             {/* Live Antenna Sizing Metric Card */}
-            <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex items-center justify-between">
+            <div className="bg-base p-2.5 rounded-xl border border-line flex items-center justify-between">
               <div>
-                <span className="text-[10px] text-slate-500 uppercase tracking-wider block font-bold">Calculated Gain</span>
-                <span className="text-sm font-extrabold text-emerald-400 font-mono">
+                <span className="text-[10px] text-fg-subtle uppercase tracking-wider block font-bold">Calculated Gain</span>
+                <span className="text-sm font-extrabold text-success-soft font-mono">
                   +{antennaType === 'yagi' ? yagi.estimatedGainDbi : antennaType === 'rhombic' ? rhombic.estimatedDirectivityDb : antennaType === 'vee' ? vee.estimatedGainDbi : antennaType === 'dish' ? '28.5' : '10.5'} dBi
                 </span>
               </div>
               <div className="text-right">
-                <span className="text-[10px] text-slate-500 uppercase tracking-wider block font-bold">Span / Boom</span>
-                <span className="text-xs font-bold text-white font-mono">
+                <span className="text-[10px] text-fg-subtle uppercase tracking-wider block font-bold">Span / Boom</span>
+                <span className="text-xs font-bold text-fg-strong font-mono">
                   {antennaType === 'yagi' ? `${(yagi.totalBoomLengthM * 100).toFixed(1)} cm` : antennaType === 'rhombic' ? `${rhombic.legLengthM} m` : antennaType === 'vee' ? `${vee.legLengthM} m` : antennaType === 'dish' ? '1.2 m' : `${lpda.boomLengthM} m`}
                 </span>
               </div>

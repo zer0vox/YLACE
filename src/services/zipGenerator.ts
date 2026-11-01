@@ -3,6 +3,9 @@ import { DECKS } from '../data/decksData';
 import { generatePptxDeck } from './pptxGenerator';
 import { generateStandaloneHtml } from './standaloneHtmlGenerator';
 
+// Escape a value for a Markdown table cell (pipes break columns; newlines break rows).
+const escapeCell = (s: string): string => String(s).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+
 export async function generateAllDecksZip(onProgress?: (msg: string) => void): Promise<Blob> {
   const zip = new JSZip();
 
@@ -29,7 +32,7 @@ export async function generateAllDecksZip(onProgress?: (msg: string) => void): P
       if (slide.subtitle) mdContent += `*${slide.subtitle}*\n\n`;
       if (slide.stats) {
         mdContent += `### Key Metrics\n`;
-        slide.stats.forEach(st => mdContent += `- **${st.label}:** ${st.value} (${st.subtext || ''})\n`);
+        slide.stats.forEach(st => mdContent += `- **${st.label}:** ${st.value}${st.subtext ? ` (${st.subtext})` : ''}\n`);
         mdContent += `\n`;
       }
       if (slide.bulletPoints) {
@@ -38,15 +41,15 @@ export async function generateAllDecksZip(onProgress?: (msg: string) => void): P
       }
       if (slide.cards) {
         slide.cards.forEach(c => {
-          mdContent += `### ${c.title} [${c.badge || ''}]\n`;
+          mdContent += `### ${c.title}${c.badge ? ` [${c.badge}]` : ''}\n`;
           c.items.forEach(it => mdContent += `- ${it}\n`);
           mdContent += `\n`;
         });
       }
       if (slide.table) {
-        mdContent += `| ${slide.table.headers.join(' | ')} |\n`;
+        mdContent += `| ${slide.table.headers.map(escapeCell).join(' | ')} |\n`;
         mdContent += `| ${slide.table.headers.map(() => '---').join(' | ')} |\n`;
-        slide.table.rows.forEach(r => mdContent += `| ${r.join(' | ')} |\n`);
+        slide.table.rows.forEach(r => mdContent += `| ${r.map(escapeCell).join(' | ')} |\n`);
         mdContent += `\n`;
       }
       if (slide.callout) {
@@ -84,19 +87,23 @@ export async function generateAllDecksZip(onProgress?: (msg: string) => void): P
   };
   zip.file('sample_rf_lab_design_preset.json', JSON.stringify(samplePreset, null, 2));
 
-  // 5. Readme Guide
+  // 5. Readme Guide — deck manifest derived from DECKS so it can't drift.
+  const deckManifest = DECKS.map((d, i) =>
+    `${i + 1}. ${d.filename} (${d.slideCount} Slides - ${d.shortTitle})`,
+  ).join('\n');
+  const created = new Date().toISOString().slice(0, 10);
   const readme = `# RF Lab Presentation Package
-Created: October 2026
+Created: ${created}
 Author: RF Lab Systems Engineering Team
 
-## Contents of this bundle:
-1. RF_Lab_Stakeholder_Architecture_Deck.pptx (10 Slides - Business Case & 'Normal Stack' Architecture)
-2. RF_Lab_Customer_Presales_Feasibility_Deck.pptx (8 Slides - 14.2km Link Feasibility Briefing)
-3. RF_Lab_Training_Workshop_Deck.pptx (10 Slides - Waves, Phased Arrays, Fresnel & Antenna Studio)
-4. RF_Lab_Interactive_Decks.html (Self-contained offline presentation runner with keyboard controls and live 60 FPS canvas simulation)
-5. RF_Lab_Decks_Markdown.md (Full slide outlines, formulas, and speaker transcripts)
-6. sample_rf_lab_design_preset.json (Importable design file for RF Lab)
-7. Features Three.js 3D Antenna CAD models with PBR materials, orbit controls, and volumetric 3D radiation lobes.
+## PowerPoint decks in this bundle:
+${deckManifest}
+
+## Also included:
+- RF_Lab_Interactive_Decks.html (Self-contained offline presentation runner with keyboard controls and live canvas simulation)
+- RF_Lab_Decks_Markdown.md (Full slide outlines, formulas, and speaker transcripts)
+- sample_rf_lab_design_preset.json (Importable design file for RF Lab)
+- Three.js 3D antenna CAD models with PBR materials, orbit controls, and volumetric 3D radiation lobes.
 
 ## How to Present the Offline HTML Deck:
 Double-click \`RF_Lab_Interactive_Decks.html\` in any browser (Chrome, Edge, Safari, Firefox).
@@ -108,6 +115,12 @@ Double-click \`RF_Lab_Interactive_Decks.html\` in any browser (Chrome, Edge, Saf
   zip.file('README.md', readme);
 
   if (onProgress) onProgress('Finalizing ZIP archive compression...');
-  const zipBlob = await zip.generateAsync({ type: 'blob' });
+  // DEFLATE actually compresses the large text members (HTML/MD/JSON); the
+  // already-zipped .pptx members fall back harmlessly.
+  const zipBlob = await zip.generateAsync({
+    type: 'blob',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+  });
   return zipBlob;
 }

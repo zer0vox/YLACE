@@ -75,7 +75,9 @@ export function evaluateLink(p: LinkParams): LinkEvaluation {
   let status: 'PASS' | 'MARGINAL' | 'FAIL' = 'FAIL';
   if (fadeMarginDb >= 15 && snrDb >= 20 && !isHorizonExceeded) {
     status = 'PASS';
-  } else if (fadeMarginDb >= 8 && snrDb >= 12) {
+  } else if (fadeMarginDb >= 8 && snrDb >= 12 && !isHorizonExceeded) {
+    // Beyond the radio horizon there is no line of sight, so the link cannot
+    // merely be "marginal" — it fails regardless of the computed fade margin.
     status = 'MARGINAL';
   }
 
